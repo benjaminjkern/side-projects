@@ -198,20 +198,46 @@ const stringToExpression = (x: string): Expression => {
     };
 };
 
-console.log(
+let failed = 0;
+const assert = (str: string, value: boolean) => {
+    if (!value) {
+        console.log(`Failed: ${str}`);
+        failed += 1;
+    }
+};
+
+assert(
+    "1 + 1 = 2",
     expressionToString(
         addExpressions(numberToExpression(1), numberToExpression(1))
-    )
+    ) === "2"
+);
+assert("1 = 1", expressionsEqual(numberToExpression(1), numberToExpression(1)));
+assert(
+    "str('1') = 1",
+    expressionsEqual(stringToExpression("1"), numberToExpression(1))
+);
+assert(
+    "str('1 / 1') = 1",
+    expressionsEqual(stringToExpression("1 / 1"), numberToExpression(1))
+);
+assert(
+    "str('2 / 1') = 2",
+    expressionsEqual(stringToExpression("2 / 1"), numberToExpression(2))
+);
+assert(
+    "str('1 / 2') = 1 / 2",
+    expressionsEqual(stringToExpression("1 / 2"), {
+        numerator: numberToPolynomial(1),
+        denominator: numberToPolynomial(2),
+    })
 );
 
-console.log(expressionsEqual(numberToExpression(1), numberToExpression(1)));
+// console.log(stringToExpression("2x^1"));
 
-console.log(stringToExpression("1"));
+// console.log(stringToExpression("x^2"));
+// console.log(stringToExpression("x^2y^1"));
+// console.log(stringToExpression("5ben^-2 + marissa^3"));
 
-console.log(stringToExpression("1 / 2"));
-
-console.log(stringToExpression("2x^1"));
-
-console.log(stringToExpression("x^2"));
-console.log(stringToExpression("x^2y^1"));
-console.log(stringToExpression("5ben^-2 + marissa^3"));
+if (failed === 0) console.log("All tests passed!");
+else console.log(`${failed} tests failed.`);
