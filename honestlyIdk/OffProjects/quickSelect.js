@@ -106,7 +106,7 @@ const time = (func) => {
     func();
     console.log(Date.now() - start);
 };
-// time(() => quickSelect(array, Math.floor(array.length / 2)));
+time(() => quickSelect(array, Math.floor(array.length / 2)));
 time(() => fastSelect(array, Math.floor(array.length / 2)));
-// time(() => floydRivest(array, Math.floor(array.length / 2)));
-// time(() => slowSelect(array, Math.floor(array.length / 2)));
+time(() => floydRivest(array, Math.floor(array.length / 2)));
+time(() => slowSelect(array, Math.floor(array.length / 2)));
