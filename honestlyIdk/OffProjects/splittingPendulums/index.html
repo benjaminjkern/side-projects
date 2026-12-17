@@ -1,0 +1,1254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Splitting pendulums</title>
+<style>
+  :root {
+    --bg: #0b0d12; --panel: #11141b; --line: #222736; --text: #d9dde8;
+    --muted: #8a91a5; --accent: #ffb454;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { display: grid; grid-template-columns: 1fr 360px; height: 100vh; }
+  #stage { position: relative; min-width: 0; overflow: hidden; }
+  #main { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: absolute; left: 16px; top: 12px; pointer-events: none;
+    font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; }
+  #hudN { font-size: 28px; font-weight: 650; letter-spacing: -0.01em; }
+  #hudT { color: var(--muted); }
+  #hudStatus { margin-top: 4px; max-width: 420px; color: var(--muted); }
+  #hudStatus.cap { color: var(--accent); }
+  #keys { position: absolute; left: 16px; bottom: 10px; color: #596075; font-size: 12px; pointer-events: none; }
+  #side { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; padding: 14px 16px 24px; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 10px; }
+  .row { display: grid; grid-template-columns: 112px 1fr 76px; align-items: center; gap: 8px; margin: 5px 0; }
+  .row.wide { grid-template-columns: 112px 1fr; }
+  .row[hidden] { display: none; }
+  .check input:disabled + span { opacity: 0.45; }
+  .row label { color: var(--muted); }
+  input.num { width: 100%; text-align: right; background: #1a1f2b; color: var(--text); border: 1px solid var(--line);
+    border-radius: 5px; padding: 3px 6px; font: inherit; font-variant-numeric: tabular-nums; }
+  input.num:focus { outline: none; border-color: var(--accent); }
+  input.num.bad { border-color: #ff6b6b; color: #ff9b9b; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select, button { background: #1a1f2b; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 8px; font: inherit; width: 100%; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: #3a4258; }
+  .buttons { display: flex; gap: 8px; margin: 10px 0 4px; }
+  .check { display: flex; gap: 6px; align-items: center; color: var(--muted); margin: 6px 0; }
+  .section { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .section h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+    margin: 0 0 6px; font-weight: 600; }
+  canvas.panel { width: 100%; display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  #phase { aspect-ratio: 1 / 0.9; }
+  #growth { height: 180px; }
+  .stats { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .stats .k { color: var(--muted); }
+  .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  details { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  details summary { cursor: pointer; color: var(--text); }
+  details p { margin: 6px 0; }
+  code { font-size: 11.5px; color: var(--text); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="main"></canvas>
+    <div id="hud">
+      <div id="hudN">2 pendulums</div>
+      <div id="hudT">t = 0.00 s</div>
+      <div id="hudStatus"></div>
+    </div>
+    <div id="keys">space: pause · r: reset</div>
+  </div>
+
+  <aside id="side">
+    <h1>Splitting pendulums</h1>
+    <p class="lede">Two pendulums (double pendulums, unless you change the arms) start almost identical. Whenever two
+      neighbouring pendulums drift further apart than the threshold (measured in angles <em>and</em> angular
+      velocities), a new one is inserted at the phase-space midpoint between them. Whenever three or more come back
+      within the threshold of each other, all but the two farthest apart are merged away. Colour = where along the
+      original tiny gap between the first two that pendulum effectively started; colours blend where merging joins
+      different parts of the curve.</p>
+    <div class="buttons"><button id="play">Pause</button><button id="reset">Reset</button></div>
+    <p class="note">You can type into any number box and press Enter. Typed values can go past the slider's ends
+      (e.g. 50000 pendulums or a 1e-14 gap).</p>
+
+    <div class="section">
+      <h2>Initial conditions</h2>
+      <div class="row"><label for="armst">Arms per pendulum</label><input type="range" id="arms" min="1" max="6" step="1" value="2" aria-label="Arms per pendulum"><input class="num" type="text" id="armst" inputmode="numeric" spellcheck="false" autocomplete="off"></div>
+      <div class="row wide"><label for="preset">Preset</label>
+        <select id="preset">
+          <option value="120,-60">Big throw (chaotic)</option>
+          <option value="90,90">Arms horizontal (chaotic, slow start)</option>
+          <option value="179,180">Almost upside down</option>
+          <option value="90,0">Top arm out, the rest hanging (on the edge)</option>
+          <option value="25,25">Gentle swing (not chaotic)</option>
+          <option value="custom" hidden>Custom</option>
+        </select></div>
+      <div class="row"><label for="th1t" id="th1Label">Top arm θ₁ (°)</label><input type="range" id="th1" min="-180" max="180" step="1" value="120" aria-label="Upper arm θ₁ (°)"><input class="num" type="text" id="th1t" inputmode="decimal" spellcheck="false" autocomplete="off"></div>
+      <div class="row" id="th2Row"><label for="th2t" id="th2Label">Lower arm θ₂ (°)</label><input type="range" id="th2" min="-180" max="180" step="1" value="-60" aria-label="Lower arm θ₂ (°)"><input class="num" type="text" id="th2t" inputmode="decimal" spellcheck="false" autocomplete="off"></div>
+      <div class="row"><label for="gapt">Initial gap δ</label><input type="range" id="gap" min="-12" max="-1" step="0.1" value="-3" aria-label="Initial gap δ"><input class="num" type="text" id="gapt" inputmode="decimal" spellcheck="false" autocomplete="off"></div>
+      <p class="note">Both start at rest; the second one's lowest arm is δ radians further round. Every arm is 1 m
+        long with a 1 kg bob on its end.</p>
+    </div>
+
+    <div class="section">
+      <h2>Splitting</h2>
+      <div class="row"><label for="thrt">Threshold</label><input type="range" id="thr" min="-4" max="0.3" step="0.05" value="-0.3" aria-label="Threshold"><input class="num" type="text" id="thrt" inputmode="decimal" spellcheck="false" autocomplete="off"></div>
+      <div class="row"><label for="vwt">Velocity weight</label><input type="range" id="vw" min="0" max="3" step="0.05" value="1" aria-label="Velocity weight"><input class="num" type="text" id="vwt" inputmode="decimal" spellcheck="false" autocomplete="off"></div>
+      <div class="row"><label for="capt">Max pendulums</label><input type="range" id="cap" min="2" max="5" step="0.05" value="3.6" aria-label="Max pendulums"><input class="num" type="text" id="capt" inputmode="decimal" spellcheck="false" autocomplete="off"></div>
+      <label class="check"><input type="checkbox" id="cubic"><span>Curved midpoints (cubic fit through 4 neighbours)</span></label>
+      <label class="check"><input type="checkbox" id="merge" checked><span>Merge: 3 or more close together become 2</span></label>
+      <div class="row" id="mrgRow"><label for="mrgt">Merge distance (× threshold)</label><input type="range" id="mrg" min="0.1" max="1" step="0.05" value="1" aria-label="Merge distance (× threshold)"><input class="num" type="text" id="mrgt" inputmode="decimal" spellcheck="false" autocomplete="off"></div>
+      <p class="note" id="mrgNote">Merging undoes splitting: whenever three or more pendulums are all within the
+        merge distance of each other, only the two farthest apart are kept. They carry on exactly as they were and take
+        over the others' share of the starting states (more to whichever is nearer). Along an unmixed stretch of chain
+        that's all; where the folding has brought different parts of the curve together, colours blend too. A merge
+        never leaves a link longer than the threshold (it would only be split again), and the cap only stops
+        splitting, never merging. Merging needs a coarse threshold to level off, so it switches between 0.05 (merging
+        off) and 0.5 (on; 1 for three arms, 1.5 for four or more) if you haven't changed it. Two arms then level off
+        near 2,700 pendulums, fully mixed by about t = 20 s. With more arms there are more directions to spread in
+        (see "Why the count explodes"), so they run at the cap and mix more slowly. Curved midpoints don't apply
+        here.</p>
+      <p class="note">distance² = ΣΔθᵢ² + (w·τ)²·ΣΔωᵢ², summed over the arms, with angle differences wrapped to ±π
+        and τ = √(L/g) ≈ 0.32 s, the pendulum's natural time scale, so that rad/s becomes comparable with rad.
+        w is the velocity weight.</p>
+      <p class="note">A straight midpoint averages every angle and angular velocity of the two neighbours. A curved midpoint fits a
+        smooth curve through the two neighbours and the next pendulum out on each side, then places the new pendulum
+        on it at the halfway colour label. Where the curve bends too sharply for four points to follow, it falls back
+        to straight. The toggle applies to new insertions; press Reset to compare from the start.</p>
+    </div>
+
+    <div class="section">
+      <h2>View</h2>
+      <div class="row"><label for="speedt">Speed (×)</label><input type="range" id="speed" min="0.05" max="3" step="0.05" value="0.5" aria-label="Speed (×)"><input class="num" type="text" id="speedt" inputmode="decimal" spellcheck="false" autocomplete="off"></div>
+      <label class="check"><input type="checkbox" id="trails"> Motion trails</label>
+      <label class="check"><input type="checkbox" id="tips"> Tips only (hide the arms)</label>
+    </div>
+
+    <div class="section">
+      <h2>Phase space</h2>
+      <div class="row wide"><label for="proj">Axes</label>
+        <select id="proj">
+          <option value="th1th2">θ₁ vs θ₂ (top two angles)</option>
+          <option value="low">θ₂ vs ω₂ (lowest arm)</option>
+          <option value="th1w1">θ₁ vs ω₁ (top arm)</option>
+        </select></div>
+      <label class="check"><input type="checkbox" id="zoom" checked> Zoom to fit the pendulums</label>
+      <canvas id="phase" class="panel"></canvas>
+      <p class="note" id="phaseNote" hidden>The pendulums in chain order, joined up. You're watching a tiny line of
+        starting states get stretched and folded.</p>
+      <p class="note" id="phaseNoteMerge">Every link between two pendulums. Until folds start merging that's just the
+        chain: a tiny line of starting states getting stretched and folded. After that it's a tangle spreading over
+        every state this energy allows.</p>
+    </div>
+
+    <div class="section">
+      <h2>Growth (log scale)</h2>
+      <canvas id="growth" class="panel"></canvas>
+      <div class="stats" id="stats"></div>
+      <details>
+        <summary>Why the count explodes</summary>
+        <p>The chain is a sampled curve of starting states. Keeping neighbours within the threshold means
+          N ≈ (curve length) / threshold, so N grows exactly as fast as the dynamics stretch that curve.</p>
+        <p>In the chaotic presets the stretching is exponential, so the log plot goes straight up and the slope is
+          roughly the largest Lyapunov exponent. In "gentle swing" the curve only shears, so growth is slow and
+          the line bends over.</p>
+        <p>Is an inserted pendulum a "real" one? It stays on the true curve of starting states, within a few
+          percent of the threshold (curved midpoints usually bring it closer still), because the chaotic flow squeezes out
+          errors that point across the curve.</p>
+        <p>Its colour label is less reliable. In "Big throw" (two arms, merging off, threshold 0.05) it typically
+          ends up 3–4 thresholds along the curve from the pendulum that truly started at that colour. Almost all of
+          that comes from the first one or two splits: with only 2–3 pendulums there's no curve to fit yet, and those
+          early errors get stretched the longest. In tests, starting with 5 pendulums instead of 2 made the
+          curved-midpoint colours essentially exact.</p>
+        <p>Merging stops the explosion because the curve can't get longer than the space it lives in. Energy is
+          conserved, so with k arms every pendulum stays on a surface with 2k − 1 dimensions (3 for a double
+          pendulum). Once the folded curve fills it, covering it at spacing r takes about (size / r)^(2k − 1)
+          pendulums: a 10× finer threshold needs 1,000× more of them for two arms and 100,000× more for three. That's
+          why merging uses a coarse threshold, and why with more arms it runs at the cap instead of levelling off.</p>
+        <p>What merging costs: within the threshold, pendulums from different folds are treated as the same, so
+          colours blend and later splits between them create states between the folds. It follows the curve only
+          down to the threshold's scale, the same scale splitting already works at.</p>
+      </details>
+    </div>
+  </aside>
+</div>
+
+<script>
+// ===== SIM-CORE-START =====
+// A pendulum of K arms hanging one below the next: every arm 1 m long with a 1 kg bob on its end, angles
+// measured from straight down. K = 2 is the classic double pendulum.
+const G = 9.81;
+const TAU = Math.sqrt(1 / G);   // natural time scale sqrt(L/g), turns rad/s into rad for the distance metric
+const TWO_PI = Math.PI * 2;
+const DT = 1 / 400;             // fixed RK4 step (s)
+const wrap = (x) => x - TWO_PI * Math.round(x / TWO_PI);
+const count = (S) => S.s.length;
+
+// How much of the pendulum hangs from arms j and k together: c(j,k) = K − max(j,k) bobs (arms counted from 0
+// at the top). The arms' angular accelerations α then solve
+//   Σₖ c(j,k)·cos(θⱼ − θₖ)·αₖ = −Σₖ c(j,k)·sin(θⱼ − θₖ)·ωₖ² − g·(K − j)·sin θⱼ    for each arm j.
+// One and two arms have closed forms; from three up the system is solved by Cholesky factorisation (the
+// matrix on the left is the pendulum's mass matrix, which is symmetric and positive definite).
+function makeAccel(K) {
+  if (K === 1) return (th, om, out) => { out[0] = -G * Math.sin(th[0]); };
+  if (K === 2) return (th, om, out) => {
+    const d = th[0] - th[1], sd = Math.sin(d), cd = Math.cos(d), w1 = om[0], w2 = om[1];
+    const den = 4 - 2 * cd * cd; // 2·m1 + m2 − m2·cos(2Δ) with m1 = m2 = 1
+    out[0] = (-3 * G * Math.sin(th[0]) - G * Math.sin(th[0] - 2 * th[1]) - 2 * sd * (w2 * w2 + w1 * w1 * cd)) / den;
+    out[1] = (2 * sd * (2 * w1 * w1 + 2 * G * Math.cos(th[0]) + w2 * w2 * cd)) / den;
+  };
+  const M = new Float64Array(K * K), sn = new Float64Array(K), cs = new Float64Array(K);
+  return (th, om, out) => {
+    for (let j = 0; j < K; j++) { sn[j] = Math.sin(th[j]); cs[j] = Math.cos(th[j]); }
+    for (let j = 0; j < K; j++) {
+      let f = -G * (K - j) * sn[j];
+      for (let k = 0; k < K; k++) {
+        const c = K - Math.max(j, k);
+        M[j * K + k] = c * (cs[j] * cs[k] + sn[j] * sn[k]);
+        f -= c * (sn[j] * cs[k] - cs[j] * sn[k]) * om[k] * om[k];
+      }
+      out[j] = f;
+    }
+    for (let j = 0; j < K; j++) { // M = L·Lᵀ, with L written over the lower triangle of M
+      let d = M[j * K + j];
+      for (let k = 0; k < j; k++) d -= M[j * K + k] * M[j * K + k];
+      d = Math.sqrt(d); M[j * K + j] = d;
+      for (let i = j + 1; i < K; i++) {
+        let s = M[i * K + j];
+        for (let k = 0; k < j; k++) s -= M[i * K + k] * M[j * K + k];
+        M[i * K + j] = s / d;
+      }
+    }
+    for (let i = 0; i < K; i++) { let s = out[i]; for (let k = 0; k < i; k++) s -= M[i * K + k] * out[k]; out[i] = s / M[i * K + i]; }
+    for (let i = K - 1; i >= 0; i--) { let s = out[i]; for (let k = i + 1; k < K; k++) s -= M[k * K + i] * out[k]; out[i] = s / M[i * K + i]; }
+  };
+}
+
+function kinetic(S, i) {
+  const K = S.K, q = S.q, p = S.p;
+  let T = 0;
+  for (let j = 0; j < K; j++) {
+    T += 0.5 * (K - j) * p[j][i] * p[j][i];
+    for (let k = j + 1; k < K; k++) T += (K - k) * p[j][i] * p[k][i] * Math.cos(q[j][i] - q[k][i]);
+  }
+  return T;
+}
+function potential(S, i) {
+  let V = 0;
+  for (let j = 0; j < S.K; j++) V -= G * (S.K - j) * Math.cos(S.q[j][i]);
+  return V;
+}
+const energyOf = (S, i) => kinetic(S, i) + potential(S, i);
+
+// The pendulums are kept as an ordered chain: the first and last are the two starting pendulums, and
+// neighbours in the array are neighbours along the curve of starting states. s ∈ [0, 1] is each one's
+// position on that curve. q[j] and p[j] hold every pendulum's angle and angular velocity for arm j.
+// Both start at rest, the top arm at th1 and the others at thRest, with the bottom arm δ apart.
+function makeSim(K, th1, thRest, gap) {
+  const q = [], p = [];
+  for (let j = 0; j < K; j++) {
+    const a = j === 0 ? th1 : thRest;
+    q.push(j === K - 1 ? [a - gap / 2, a + gap / 2] : [a, a]);
+    p.push([0, 0]);
+  }
+  return { t: 0, K, q, p, s: [0, 1], gen: [0, 0], maxGen: 0, fallbacks: 0, accel: makeAccel(K) };
+}
+
+function stepAll(S, dt) {
+  const K = S.K, q = S.q, p = S.p, n = count(S), h = dt / 2, k6 = dt / 6, acc = S.accel;
+  if (K === 2) return stepAll2(S, dt);
+  const F = () => new Float64Array(K);
+  const x0 = F(), v0 = F(), x = F(), v1 = F(), v2 = F(), v3 = F(), a1 = F(), a2 = F(), a3 = F(), a4 = F();
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < K; j++) { x0[j] = q[j][i]; v0[j] = p[j][i]; }
+    acc(x0, v0, a1);
+    for (let j = 0; j < K; j++) { x[j] = x0[j] + h * v0[j]; v1[j] = v0[j] + h * a1[j]; }
+    acc(x, v1, a2);
+    for (let j = 0; j < K; j++) { x[j] = x0[j] + h * v1[j]; v2[j] = v0[j] + h * a2[j]; }
+    acc(x, v2, a3);
+    for (let j = 0; j < K; j++) { x[j] = x0[j] + dt * v2[j]; v3[j] = v0[j] + dt * a3[j]; }
+    acc(x, v3, a4);
+    for (let j = 0; j < K; j++) {
+      q[j][i] = x0[j] + k6 * (v0[j] + 2 * v1[j] + 2 * v2[j] + v3[j]);
+      p[j][i] = v0[j] + k6 * (a1[j] + 2 * a2[j] + 2 * a3[j] + a4[j]);
+    }
+  }
+}
+// the same for two arms, written out with scalars because it's the common case and twice as fast
+function stepAll2(S, dt) {
+  const a1 = S.q[0], a2 = S.q[1], w1 = S.p[0], w2 = S.p[1], n = count(S), h = dt / 2, k = dt / 6;
+  let ACC1 = 0, ACC2 = 0;
+  const accel = (x1, x2, v1, v2) => {
+    const d = x1 - x2, sd = Math.sin(d), cd = Math.cos(d), den = 4 - 2 * cd * cd;
+    ACC1 = (-3 * G * Math.sin(x1) - G * Math.sin(x1 - 2 * x2) - 2 * sd * (v2 * v2 + v1 * v1 * cd)) / den;
+    ACC2 = (2 * sd * (2 * v1 * v1 + 2 * G * Math.cos(x1) + v2 * v2 * cd)) / den;
+  };
+  for (let i = 0; i < n; i++) {
+    const x1 = a1[i], x2 = a2[i], v1 = w1[i], v2 = w2[i];
+    accel(x1, x2, v1, v2);
+    const p1 = ACC1, p2 = ACC2, u1 = v1 + h * p1, u2 = v2 + h * p2;
+    accel(x1 + h * v1, x2 + h * v2, u1, u2);
+    const q1 = ACC1, q2 = ACC2, r1 = v1 + h * q1, r2 = v2 + h * q2;
+    accel(x1 + h * u1, x2 + h * u2, r1, r2);
+    const m1 = ACC1, m2 = ACC2, e1 = v1 + dt * m1, e2 = v2 + dt * m2;
+    accel(x1 + dt * r1, x2 + dt * r2, e1, e2);
+    a1[i] = x1 + k * (v1 + 2 * u1 + 2 * r1 + e1);
+    a2[i] = x2 + k * (v2 + 2 * u2 + 2 * r2 + e2);
+    w1[i] = v1 + k * (p1 + 2 * q1 + 2 * m1 + ACC1);
+    w2[i] = v2 + k * (p2 + 2 * q2 + 2 * m2 + ACC2);
+  }
+}
+
+// Squared phase-space distance over every arm's angle and angular velocity. vw = velocity weight × TAU.
+function dist2(S, i, j, vw) {
+  const q = S.q, p = S.p;
+  let s = 0;
+  for (let k = 0; k < S.K; k++) {
+    const d = wrap(q[k][j] - q[k][i]), e = (p[k][j] - p[k][i]) * vw;
+    s += d * d + e * e;
+  }
+  return s;
+}
+
+// Offset of pendulum k from pendulum i (all angles, then all angular velocities), with angles unwrapped by
+// stepping along the chain from i, so that a run of neighbours that crosses ±π still forms a smooth curve.
+function chainOffset(S, i, k) {
+  const K = S.K, off = new Array(2 * K).fill(0);
+  for (let a = i, step = k > i ? 1 : -1; a !== k; a += step) {
+    const b = a + step;
+    for (let j = 0; j < K; j++) { off[j] += wrap(S.q[j][b] - S.q[j][a]); off[K + j] += S.p[j][b] - S.p[j][a]; }
+  }
+  return off;
+}
+const offsetLen = (S, o, vw) => { let s = 0; for (let j = 0; j < S.K; j++) s += o[j] ** 2 + (o[S.K + j] * vw) ** 2; return Math.sqrt(s); };
+
+// Where the new pendulum between i and i+1 goes, as an offset from pendulum i.
+// Straight: the average of the two neighbours (the middle of the straight line between them).
+// Cubic: fit a smooth curve, as a function of the colour label s, through the two neighbours plus the next
+// pendulum out on each side (three points at the ends of the chain), and evaluate it at the halfway label.
+// That follows the curve's bend and also allows for the stretching being uneven between the neighbours.
+// If the fit wants to move the point more than a quarter of the gap away from the straight midpoint, the
+// curve is too sharply bent for four points to describe it, so the straight midpoint is used instead.
+function midpointOffset(S, i, vw, cubic) {
+  const j = i + 1, n = count(S), D = 2 * S.K;
+  const toJ = chainOffset(S, i, j);
+  const straight = toJ.map((x) => x / 2);
+  if (!cubic) return straight;
+  const ks = [];
+  if (i > 0) ks.push(i - 1);
+  ks.push(i, j);
+  if (j + 1 < n) ks.push(j + 1);
+  if (ks.length < 3) return straight;
+  const sMid = (S.s[i] + S.s[j]) / 2;
+  const xs = ks.map((k) => S.s[k] - sMid);
+  const offs = ks.map((k) => (k === i ? new Array(D).fill(0) : k === j ? toJ : chainOffset(S, i, k)));
+  const out = new Array(D).fill(0);
+  for (let a = 0; a < ks.length; a++) {
+    let L = 1; // Lagrange weight of point a at the halfway label
+    for (let b = 0; b < ks.length; b++) {
+      if (b === a) continue;
+      const den = xs[a] - xs[b];
+      if (den === 0) { S.fallbacks++; return straight; } // labels collided (only after ~50 halvings)
+      L *= -xs[b] / den;
+    }
+    for (let c = 0; c < D; c++) out[c] += L * offs[a][c];
+  }
+  const dev = offsetLen(S, out.map((x, c) => x - straight[c]), vw);
+  if (!(dev <= 0.25 * offsetLen(S, toJ, vw))) { S.fallbacks++; return straight; }
+  return out;
+}
+
+// Insert a pendulum between every pair of neighbours further apart than thr (repeating if a gap is
+// still too big), without letting the chain grow past maxN. Returns how many were added.
+function refine(S, thr, vw, maxN, cubic = false) {
+  const thr2 = thr * thr, K = S.K;
+  let added = 0;
+  for (let pass = 0; pass < 8; pass++) {
+    const n = count(S);
+    if (n >= maxN) break;
+    let first = -1;
+    for (let i = 0; i < n - 1; i++) if (dist2(S, i, i + 1, vw) > thr2) { first = i; break; }
+    if (first < 0) break;
+    const src = [...S.q, ...S.p, S.s, S.gen], out = src.map((a) => a.slice(0, first + 1));
+    let cnt = n;
+    for (let i = first; i < n - 1; i++) {
+      const j = i + 1;
+      if (cnt < maxN && dist2(S, i, j, vw) > thr2) {
+        const m = midpointOffset(S, i, vw, cubic);
+        for (let c = 0; c < 2 * K; c++) out[c].push(src[c][i] + m[c]);
+        out[2 * K].push((S.s[i] + S.s[j]) / 2);
+        const g = Math.max(S.gen[i], S.gen[j]) + 1;
+        out[2 * K + 1].push(g);
+        if (g > S.maxGen) S.maxGen = g;
+        cnt++; added++;
+      }
+      for (let c = 0; c < src.length; c++) out[c].push(src[c][j]);
+    }
+    S.q = out.slice(0, K); S.p = out.slice(K, 2 * K); S.s = out[2 * K]; S.gen = out[2 * K + 1];
+  }
+  return added;
+}
+
+// Total length of the chain, or of all the links in merge mode.
+function curveLength(S, vw) {
+  let len = 0;
+  if (S.graph) for (let k = 0; k < S.eu.length; k++) len += Math.sqrt(dist2(S, S.eu[k], S.ev[k], vw));
+  else for (let i = 0; i < count(S) - 1; i++) len += Math.sqrt(dist2(S, i, i + 1, vw));
+  return len;
+}
+
+// ---------------------------------------------------------------- merge mode
+// Merging is the reverse of splitting: whenever a group of three or more pendulums are all within the merge
+// distance of each other, only the two farthest apart are kept. They can be neighbours along the chain (a
+// stretch that was split and has squeezed back together) or come from distant parts of it that the folding
+// curve has brought together. The chain then becomes a network: pendulums plus links (eu[k]–ev[k]) that
+// get split like chain neighbours. Each pendulum carries a mass (its share of the starting states, summing
+// to 1) and a colour. The two that stay keep their exact state and take over the removed ones' mass (and,
+// where different parts of the curve meet, their colour), so colours blend but every pendulum is still a
+// real trajectory. New midpoints are put on their
+// own energy level by scaling their velocities.
+
+const hueOf = (s) => (195 + s * 210) % 360; // colour label s → hue: cyan → violet → pink → orange
+function hslToRgb(h, s, l) {
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => { const k = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+  return [f(0), f(8), f(4)];
+}
+const paletteRgb = (s) => hslToRgb(hueOf(s), 0.85, 0.62);
+// how spread out the colours are before any blending: RMS distance of the palette from its own average
+const PALETTE_SPREAD = (() => {
+  const cs = []; for (let k = 0; k <= 1000; k++) cs.push(paletteRgb(k / 1000));
+  const mean = [0, 1, 2].map((c) => cs.reduce((t, x) => t + x[c], 0) / cs.length);
+  return Math.sqrt(cs.reduce((t, x) => t + (x[0] - mean[0]) ** 2 + (x[1] - mean[1]) ** 2 + (x[2] - mean[2]) ** 2, 0) / cs.length);
+})();
+
+function makeMergeSim(K, th1, thRest, gap) {
+  const S = makeSim(K, th1, thRest, gap);
+  const c0 = paletteRgb(0), c1 = paletteRgb(1);
+  Object.assign(S, {
+    graph: true, eu: [0], ev: [1], mass: [0.5, 0.5], pure: [1, 1], merges: 0,
+    cr: [c0[0], c1[0]], cg: [c0[1], c1[1]], cb: [c0[2], c1[2]],
+  });
+  S.en = [energyOf(S, 0), energyOf(S, 1)];
+  return S;
+}
+const graphFields = (S) => [...S.q, ...S.p, S.s, S.gen, S.mass, S.cr, S.cg, S.cb, S.en, S.pure];
+
+// Scale pendulum i's velocities so its energy is S.en[i]. Returns false if that's impossible (its position
+// is higher than that energy can reach, or it isn't moving).
+function setEnergy(S, i) {
+  const T = kinetic(S, i), Kin = S.en[i] - potential(S, i);
+  if (!(Kin > 0 && T > 1e-12)) return false;
+  const f = Math.sqrt(Kin / T);
+  for (let j = 0; j < S.K; j++) S.p[j][i] *= f;
+  return true;
+}
+
+// Split every link longer than thr at its midpoint (straight midpoints only: a pendulum in the network can
+// have more than two links, so there's no single "next one out" to fit a curve through).
+function refineGraph(S, thr, vw, maxN) {
+  const thr2 = thr * thr, K = S.K, q = S.q, p = S.p;
+  let added = 0;
+  for (let pass = 0; pass < 8; pass++) {
+    let n = count(S);
+    if (n >= maxN) break;
+    const ne = S.eu.length, deg = new Int32Array(n);
+    for (let k = 0; k < ne; k++) { deg[S.eu[k]]++; deg[S.ev[k]]++; }
+    let any = false;
+    for (let k = 0; k < ne && n < maxN; k++) {
+      const u = S.eu[k], v = S.ev[k];
+      if (dist2(S, u, v, vw) <= thr2) continue;
+      any = true;
+      const m = n++;
+      for (let j = 0; j < K; j++) { q[j].push(q[j][u] + wrap(q[j][v] - q[j][u]) / 2); p[j].push((p[j][u] + p[j][v]) / 2); }
+      S.s.push((S.s[u] + S.s[v]) / 2);
+      const g = Math.max(S.gen[u], S.gen[v]) + 1;
+      S.gen.push(g); if (g > S.maxGen) S.maxGen = g;
+      // the new pendulum takes over half of each end's share of this link
+      const du = S.mass[u] / (2 * deg[u]), dv = S.mass[v] / (2 * deg[v]);
+      S.mass[u] -= du; S.mass[v] -= dv; S.mass.push(du + dv);
+      // Between two never-merged pendulums the new one is unmerged too and gets its exact palette colour.
+      // (Averaging the colours instead would be wrong early on: the first split is between the two ends of
+      // the palette, and cyan averaged with orange is grey, not the violet in the middle.)
+      if (S.pure[u] && S.pure[v]) {
+        const c = paletteRgb(S.s[m]);
+        S.cr.push(c[0]); S.cg.push(c[1]); S.cb.push(c[2]); S.pure.push(1);
+      } else {
+        S.cr.push((S.cr[u] + S.cr[v]) / 2); S.cg.push((S.cg[u] + S.cg[v]) / 2); S.cb.push((S.cb[u] + S.cb[v]) / 2);
+        S.pure.push(0);
+      }
+      S.en.push((S.en[u] + S.en[v]) / 2);
+      // put it on the energy level between its ends; if it's too high up for that, it keeps its own energy
+      if (!setEnergy(S, m)) S.en[m] = energyOf(S, m);
+      S.ev[k] = m; S.eu.push(m); S.ev.push(v);
+      added++;
+    }
+    if (!any) break;
+  }
+  return added;
+}
+
+// Pendulum k takes over part of pendulum m's mass, and its colour and label shift toward m's in proportion.
+function inherit(S, k, m, part) {
+  const mm = S.mass[m] * part, f = mm / (S.mass[k] + mm);
+  S.cr[k] += (S.cr[m] - S.cr[k]) * f; S.cg[k] += (S.cg[m] - S.cg[k]) * f; S.cb[k] += (S.cb[m] - S.cb[k]) * f;
+  S.s[k] += (S.s[m] - S.s[k]) * f;
+  S.mass[k] += mm; S.gen[k] = Math.max(S.gen[k], S.gen[m]); S.pure[k] = 0;
+}
+
+// Merge any group of three or more pendulums that are all within r of each other down to its two farthest-
+// apart members, like the two ends of a link that was split. The removed ones' mass and colour go to the two
+// that stay, more to whichever is nearer. Each removed one's links move to whichever survivor is closer to
+// the link's other end; a pendulum isn't removed if that would leave a link longer than maxLink that wasn't
+// already (it would only be split again straight away). The survivors are linked to each other only if
+// the group's links went to both of them, which is what keeps a chain u–m–v joined up as u–v.
+// Finding groups: pendulums are put in a hashed grid (below), so each one only looks at the pendulums in
+// the few cells around it. Starting from each pendulum m in turn, the two
+// survivors are the farthest-apart pair of its near neighbours that are within r of each other and have m
+// between them; the group is m plus every other near neighbour that fits inside that span. A pendulum takes
+// part in at most one merge per pass, and one linked to a removed pendulum can't be removed in the same pass.
+// from/to: only start groups from this slice of the pendulums (so a pass can be spread over several steps).
+const NEAR_MAX = 16, SCAN_MAX = 128;
+function mergeGraph(S, r, vw, maxLink, from = 0, to = 1) {
+  const n = count(S), r2 = r * r, L2 = maxLink * maxLink, K = S.K, D = 2 * K;
+  if (n < 3) return 0;
+  // Everyone's coordinates in one flat array (angles wrapped to ±π, velocities already weighted), so the
+  // many distance checks below are a plain loop. Nobody moves during a pass, so it stays valid throughout.
+  const X = new Float64Array(n * D);
+  for (let i = 0; i < n; i++) for (let j = 0; j < K; j++) { X[i * D + j] = wrap(S.q[j][i]); X[i * D + K + j] = S.p[j][i] * vw; }
+  const d2 = (i, j) => {
+    let s = 0;
+    const a = i * D, b = j * D;
+    for (let c = 0; c < K; c++) {
+      let d = X[a + c] - X[b + c];
+      if (d > Math.PI) d -= TWO_PI; else if (d < -Math.PI) d += TWO_PI;
+      s += d * d;
+    }
+    for (let c = K; c < D; c++) { const d = X[a + c] - X[b + c]; s += d * d; }
+    return s;
+  };
+  // Grid with cells at least 2r wide over up to six coordinates (all of them, for up to three arms;
+  // otherwise the six most spread out). A ball of radius r around a pendulum then reaches at most one cell
+  // further either way in each coordinate, and only the cells it actually overlaps get looked in.
+  // An angle's cells go round the circle (MA of them, SA wide); a velocity's go on forever, 2r wide.
+  const MA = Math.max(1, Math.floor(TWO_PI / (2 * r))), SA = TWO_PI / MA;
+  const along = (c, x) => (c < K ? x + Math.PI : x); // position along the coordinate's cells
+  const cellOf = (c, x) => (c < K ? Math.min(MA - 1, Math.floor(along(c, x) / SA)) : Math.floor(x / (2 * r)));
+  let dims = [];
+  for (let c = 0; c < D; c++) if (c < K || vw > 0) dims.push(c);
+  if (dims.length > 6) {
+    const spread = dims.map((c) => { const used = new Set(); for (let i = 0; i < n; i++) used.add(cellOf(c, X[i * D + c])); return used.size; });
+    dims = dims.map((c, i) => [spread[i], c]).sort((u, v) => v[0] - u[0]).slice(0, 6).map((u) => u[1]);
+  }
+  const H = dims.length, Mc = new Int32Array(H), side = new Float64Array(H); // Mc: cells round (0 = unbounded)
+  for (let h = 0; h < H; h++) { Mc[h] = dims[h] < K ? MA : 0; side[h] = dims[h] < K ? SA : 2 * r; }
+  const PR = [73856093, 19349663, 83492791, 2654435761 | 0, 40503, 1597334677];
+  let size = 1;
+  while (size < 2 * n) size <<= 1;
+  const mask = size - 1, head = new Int32Array(size).fill(-1), next = new Int32Array(n);
+  const cell = new Int32Array(n * H), low = new Float64Array(n * H), key = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    let hk = 0;
+    for (let h = 0; h < H; h++) {
+      const x = X[i * D + dims[h]], c = cellOf(dims[h], x);
+      cell[i * H + h] = c; low[i * H + h] = along(dims[h], x) - c * side[h]; // how far into its cell
+      hk ^= Math.imul(c, PR[h]);
+    }
+    key[i] = hk;
+    const slot = hk & mask;
+    next[i] = head[slot]; head[slot] = i;
+  }
+  // who is linked to whom
+  const ne = S.eu.length, adjStart = new Int32Array(n + 1), adj = new Int32Array(2 * ne);
+  for (let k = 0; k < ne; k++) { adjStart[S.eu[k] + 1]++; adjStart[S.ev[k] + 1]++; }
+  for (let i = 0; i < n; i++) adjStart[i + 1] += adjStart[i];
+  const fill = adjStart.slice(0, n);
+  for (let k = 0; k < ne; k++) { adj[fill[S.eu[k]]++] = S.ev[k]; adj[fill[S.ev[k]]++] = S.eu[k]; }
+
+  // busy: 1 = removed or a survivor this pass, 2 = linked to a removed one (can still be a survivor)
+  const busy = new Uint8Array(n), gid = new Int32Array(n).fill(-1), gA = [], gB = [];
+  // comp: which stretch of chain each group member belongs to (joined up by links within the group)
+  const comp = new Int32Array(n).fill(-1);
+  const find = (x) => { while (comp[x] !== x) x = comp[x] = comp[comp[x]]; return x; };
+  const seen = new Int32Array(n).fill(-1), inGroup = new Int32Array(n).fill(-1);
+  const near = new Int32Array(NEAR_MAX), dm = new Float64Array(NEAR_MAX), member = [];
+  // Collect up to NEAR_MAX pendulums within r of `seed`, cell by cell: in each coordinate the seed's own cell,
+  // plus the cell below or above it if the ball reaches over that edge (cost = how far it has to reach,
+  // squared). With many arms the cells can't be made fine enough to hold just the near ones, so it gives
+  // up after looking at SCAN_MAX pendulums, own cell first; anything missed gets another chance next pass.
+  let k = 0, seed = 0, scanned = 0;
+  const visit = (h, hk, cost) => {
+    if (k >= NEAR_MAX || scanned >= SCAN_MAX) return;
+    if (h === H) {
+      for (let j = head[hk & mask]; j >= 0 && k < NEAR_MAX && scanned < SCAN_MAX; j = next[j]) {
+        if (j === seed || seen[j] === seed || busy[j] === 1) continue;
+        seen[j] = seed; scanned++;
+        const d = d2(seed, j);
+        if (d < r2) { near[k] = j; dm[k++] = d; }
+      }
+      return;
+    }
+    visit(h + 1, hk, cost);
+    const c = cell[seed * H + h], lo = low[seed * H + h], hi = side[h] - lo, M = Mc[h];
+    if (M === 1) return; // this angle's single cell already goes all the way round
+    const own = hk ^ Math.imul(c, PR[h]);
+    if (cost + lo * lo < r2) visit(h + 1, own ^ Math.imul(M ? (c - 1 + M) % M : c - 1, PR[h]), cost + lo * lo);
+    if (cost + hi * hi < r2) visit(h + 1, own ^ Math.imul(M ? (c + 1) % M : c + 1, PR[h]), cost + hi * hi);
+  };
+  let removed = 0;
+  for (let m = Math.floor(from * n), mEnd = Math.floor(to * n); m < mEnd; m++) {
+    if (busy[m]) continue;
+    k = 0; seed = m; scanned = 0;
+    visit(0, key[m], 0);
+    let best = -1, pa = -1, pb = -1;
+    for (let x = 0; x < k; x++) for (let y = x + 1; y < k; y++) {
+      const ab = d2(near[x], near[y]);
+      if (ab < r2 && ab > best && ab >= dm[x] && ab >= dm[y]) { best = ab; pa = x; pb = y; }
+    }
+    if (pa < 0) continue;
+    const a = near[pa], b = near[pb];
+    // the group: m, then each other near neighbour that's within the a–b span of a, b and everyone so far
+    member.length = 0; member.push(m);
+    for (let x = 0; x < k; x++) {
+      const c = near[x];
+      if (x === pa || x === pb || busy[c] || d2(c, a) > best || d2(c, b) > best) continue;
+      if (member.every((y) => d2(c, y) <= best)) member.push(c);
+    }
+    for (const x of member) inGroup[x] = m;
+    inGroup[a] = inGroup[b] = m;
+    for (const x of [a, b, ...member]) comp[x] = x;
+    for (const x of [a, b, ...member]) for (let e = adjStart[x]; e < adjStart[x + 1]; e++) if (inGroup[adj[e]] === m) comp[find(adj[e])] = find(x);
+    // only remove the members whose links can all move to a survivor without getting too long
+    const g = gA.length;
+    let any = 0;
+    for (const x of member) {
+      let ok = true;
+      for (let e = adjStart[x]; e < adjStart[x + 1] && ok; e++) {
+        const y = adj[e];
+        if (inGroup[y] === m) continue;
+        ok = Math.min(d2(y, a), d2(y, b)) <= Math.max(L2, d2(y, x));
+      }
+      if (ok) { gid[x] = g; busy[x] = 1; any++; }
+    }
+    if (!any) continue;
+    gA.push(a); gB.push(b); busy[a] = busy[b] = 1;
+    for (const x of member) if (gid[x] === g) for (let e = adjStart[x]; e < adjStart[x + 1]; e++) if (!busy[adj[e]]) busy[adj[e]] = 2;
+    removed += any;
+  }
+  if (!removed) return 0;
+
+  // Hand each removed pendulum's mass and colour to its group's two survivors, more to the nearer one. Where
+  // that just undoes splits along an unmixed stretch of chain (the two are joined by links within the group,
+  // and neither has been mixed yet) only mass moves: the survivor keeps its exact colour and label, as the
+  // chain would, and colours only blend where different parts of the curve meet.
+  const give = (k, x, part) => {
+    if (find(x) === find(k) && S.pure[x] && S.pure[k]) S.mass[k] += S.mass[x] * part;
+    else inherit(S, k, x, part);
+  };
+  for (let x = 0; x < n; x++) {
+    const g = gid[x];
+    if (g < 0) continue;
+    const da = Math.sqrt(d2(x, gA[g])), db = Math.sqrt(d2(x, gB[g]));
+    const wa = da + db > 0 ? db / (da + db) : 0.5;
+    give(gA[g], x, wa); give(gB[g], x, 1 - wa);
+  }
+
+  // Move links off the removed pendulums, noting which survivors they went to. Links inside a group just go.
+  // One that would come out longer than maxLink (only possible at the cap, where links can't be split) is
+  // dropped instead, unless that would leave its other end with no links at all: the alternative is links
+  // piling up at the cap, since each merge would pass on every long link and each split adds one more.
+  const went = new Uint8Array(gA.length), deg = new Int32Array(n), eu = [], ev = [];
+  for (let i = 0; i < n; i++) deg[i] = adjStart[i + 1] - adjStart[i];
+  for (let k = 0; k < ne; k++) {
+    const u = S.eu[k], v = S.ev[k], gu = gid[u], gv = gid[v];
+    if (gu < 0 && gv < 0) { eu.push(u); ev.push(v); continue; }
+    if (gu >= 0 && gv >= 0) continue; // both removed: always the same group
+    const g = gu >= 0 ? gu : gv, x = gu >= 0 ? u : v, y = gu >= 0 ? v : u, a = gA[g], b = gB[g];
+    const da = d2(a, y), db = d2(b, y), s = da <= db ? a : b;
+    if (y !== s && Math.min(da, db) > L2 && deg[y] > 1) { deg[y]--; continue; }
+    went[g] |= s === a ? 1 : 2;
+    eu.push(y); ev.push(s);
+  }
+  for (let g = 0; g < gA.length; g++) if (went[g] === 3) { eu.push(gA[g]); ev.push(gB[g]); }
+
+  // compact the pendulums in place
+  const idx = new Int32Array(n);
+  let cnt = 0;
+  for (let i = 0; i < n; i++) idx[i] = gid[i] < 0 ? cnt++ : -1;
+  for (const arr of graphFields(S)) {
+    let w = 0;
+    for (let i = 0; i < n; i++) if (gid[i] < 0) arr[w++] = arr[i];
+    arr.length = cnt;
+  }
+  // renumber the links, dropping ones from a pendulum to itself and repeats of the same pair
+  const ne2 = eu.length, lo = new Int32Array(ne2), hi = new Int32Array(ne2), start = new Int32Array(cnt + 1);
+  for (let k = 0; k < ne2; k++) {
+    const u = idx[eu[k]], v = idx[ev[k]];
+    lo[k] = u < v ? u : v; hi[k] = u < v ? v : u;
+    if (u !== v) start[lo[k] + 1]++;
+  }
+  for (let i = 0; i < cnt; i++) start[i + 1] += start[i];
+  const pos = start.slice(0, cnt), byLo = new Int32Array(start[cnt]);
+  for (let k = 0; k < ne2; k++) if (lo[k] !== hi[k]) byLo[pos[lo[k]]++] = k;
+  const stamp = new Int32Array(cnt).fill(-1);
+  S.eu.length = 0; S.ev.length = 0;
+  for (let u = 0; u < cnt; u++) {
+    for (let e = start[u]; e < start[u + 1]; e++) {
+      const v = hi[byLo[e]];
+      if (stamp[v] === u) continue;
+      stamp[v] = u; S.eu.push(u); S.ev.push(v);
+    }
+  }
+  S.merges += removed;
+  return removed;
+}
+
+// 0 = colours as spread out as the palette itself, 1 = every pendulum the same blend.
+function colourMixing(S) {
+  const n = count(S);
+  let M = 0, r = 0, g = 0, b = 0;
+  for (let i = 0; i < n; i++) { M += S.mass[i]; r += S.mass[i] * S.cr[i]; g += S.mass[i] * S.cg[i]; b += S.mass[i] * S.cb[i]; }
+  r /= M; g /= M; b /= M;
+  let v = 0;
+  for (let i = 0; i < n; i++) v += S.mass[i] * ((S.cr[i] - r) ** 2 + (S.cg[i] - g) ** 2 + (S.cb[i] - b) ** 2);
+  return Math.max(0, Math.min(1, 1 - Math.sqrt(v / M) / PALETTE_SPREAD));
+}
+
+// Slope of ln(curve length) against time over the last `win` seconds of history.
+function stretchRate(hist, win) {
+  if (hist.length < 2) return NaN;
+  const tEnd = hist[hist.length - 1].t;
+  let sx = 0, sy = 0, sxx = 0, sxy = 0, k = 0, tFirst = tEnd;
+  for (let i = hist.length - 1; i >= 0 && hist[i].t >= tEnd - win; i--) {
+    const x = hist[i].t - tEnd, y = Math.log(hist[i].len);
+    sx += x; sy += y; sxx += x * x; sxy += x * y; k++; tFirst = hist[i].t;
+  }
+  if (k < 8 || tEnd - tFirst < win * 0.5) return NaN;
+  return (k * sxy - sx * sy) / (k * sxx - sx * sx);
+}
+// ===== SIM-CORE-END =====
+
+// ---------------------------------------------------------------- UI
+const $ = (id) => document.getElementById(id);
+const mainCv = $('main'), phaseCv = $('phase'), growthCv = $('growth');
+const mctx = mainCv.getContext('2d'), pctx = phaseCv.getContext('2d'), gctx = growthCv.getContext('2d');
+let dpr = window.devicePixelRatio || 1;
+
+const P = {}; // live parameters the simulation reads
+const fmtSig = (x, d = 2) => Number(x.toPrecision(d)).toString();
+const sup = (k) => String(k).replace(/[-0-9]/g, (c) => '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(c)]);
+
+// Each number control is a slider plus a text box. The text box takes any valid value, including ones past
+// the slider's ends (the slider then just sits at its end). Log sliders hold log10 of the value.
+const NUM = {
+  arms:  { log: false, reset: true, ok: (v) => v >= 1 && v <= 10, int: true },
+  th1:   { log: false, reset: true, ok: () => true },
+  th2:   { log: false, reset: true, ok: () => true },
+  gap:   { log: true,  reset: true, ok: (v) => v > 0 },
+  thr:   { log: true,  ok: (v) => v > 0 },
+  vw:    { log: false, ok: (v) => v >= 0 },
+  cap:   { log: true,  ok: (v) => v >= 2, int: true },
+  speed: { log: false, ok: (v) => v > 0 },
+  mrg:   { log: false, ok: (v) => v > 0 && v <= 1 },
+};
+const V = {}; // current value of each number control
+
+function fmtField(v, spec) {
+  if (spec.int) return v.toLocaleString('en-US');
+  const r = Number(v.toPrecision(4));
+  return r !== 0 && (Math.abs(r) < 1e-3 || Math.abs(r) >= 1e6) ? r.toExponential().replace('e+', 'e') : String(r);
+}
+
+function applyParams() {
+  P.K = V.arms;
+  P.th1 = V.th1; P.th2 = V.th2; P.gap = V.gap; P.thr = V.thr;
+  P.w = V.vw; P.vw = V.vw * TAU;
+  P.maxN = V.cap; P.speed = V.speed;
+  P.trails = $('trails').checked;
+  P.tips = $('tips').checked;
+  P.proj = $('proj').value;
+  P.zoom = $('zoom').checked;
+  P.cubic = $('cubic').checked;
+  P.merge = $('merge').checked;
+  P.mrg = V.mrg;
+}
+
+function setNum(id, v, fromSlider) {
+  const spec = NUM[id];
+  V[id] = spec.int ? Math.round(v) : v;
+  const box = $(id + 't');
+  box.value = fmtField(V[id], spec);
+  box.classList.remove('bad');
+  if (!fromSlider) $(id).value = spec.log ? Math.log10(V[id]) : V[id]; // the browser clamps it to the slider's range
+  applyParams();
+}
+
+let S, hist, E0, lastRec, wMax, view, paused = false, accT = 0;
+
+function reset() {
+  applyParams();
+  S = (P.merge ? makeMergeSim : makeSim)(P.K, P.th1 * Math.PI / 180, P.th2 * Math.PI / 180, P.gap);
+  E0 = energyOf(S, 0);
+  hist = []; lastRec = -Infinity; wMax = 1; view = null; accT = 0;
+  splitStep(); // in case the starting gap is already over the threshold
+  record();
+  mctx.fillStyle = '#0b0d12'; mctx.fillRect(0, 0, mainCv.width, mainCv.height);
+}
+
+// One round of splitting every step. In merge mode also a round of merging every 16 steps (1/25 s), done a
+// quarter at a time every 4 steps so that one slow round (with many arms) doesn't stall a frame.
+let mergeTick = 0;
+function splitStep() {
+  if (!S.graph) return refine(S, P.thr, P.vw, P.maxN, P.cubic);
+  refineGraph(S, P.thr, P.vw, P.maxN);
+  if (count(S) >= P.maxN) S.capT = S.t; // merges keep freeing room, so the count only touches the cap now and then
+  if (++mergeTick % 4 === 0) { const q = (mergeTick / 4) % 4; mergeGraph(S, P.mrg * P.thr, P.vw, P.thr, q / 4, (q + 1) / 4); }
+}
+
+function record() {
+  hist.push({ t: S.t, n: count(S), len: Math.max(curveLength(S, P.vw), 1e-300), thr: P.thr, mix: S.graph ? colourMixing(S) : null });
+  lastRec = S.t;
+}
+
+// controls
+// The threshold each mode starts from: merging needs a coarse one, and coarser still with more arms (there
+// are more directions for the curve to spread in). Switching mode or arm count moves the threshold to the new
+// default, unless it has been changed from the old one.
+const defaultThr = (merge, K) => (!merge ? 0.05 : K <= 2 ? 0.5 : K === 3 ? 1 : 1.5);
+let mode = null; // the { merge, K } the threshold default was last set for
+let projMoved = false; // the θ₁–θ₂ view was swapped out because a single arm has no θ₂
+function syncMode() {
+  const merge = $('merge').checked, K = V.arms;
+  if (mode && (mode.merge !== merge || mode.K !== K) && V.thr === defaultThr(mode.merge, mode.K)) setNum('thr', defaultThr(merge, K), false);
+  mode = { merge, K };
+  $('cubic').disabled = merge;
+  $('mrgRow').hidden = !merge; $('mrgNote').hidden = !merge;
+  $('phaseNote').hidden = merge; $('phaseNoteMerge').hidden = !merge;
+  // the arm controls and phase-space choices depend on how many arms there are
+  const sub = subDigits;
+  $('th1Label').textContent = K === 1 ? 'Arm θ₁ (°)' : 'Top arm θ₁ (°)';
+  $('th2Row').hidden = K === 1;
+  $('th2Label').textContent = K === 2 ? 'Lower arm θ₂ (°)' : `Other arms θ₂–θ${sub(K)} (°)`;
+  const proj = $('proj');
+  proj.querySelector('[value=th1th2]').disabled = K === 1;
+  proj.querySelector('[value=low]').textContent = `θ${sub(K)} vs ω${sub(K)} (${K === 1 ? 'the arm' : 'lowest arm'})`;
+  proj.querySelector('[value=th1w1]').textContent = `θ₁ vs ω₁ (${K === 1 ? 'the arm' : 'top arm'})`;
+  if (K === 1 && proj.value === 'th1th2') { proj.value = 'th1w1'; projMoved = true; view = null; wMax = 1; }
+  else if (K > 1 && projMoved) { proj.value = 'th1th2'; projMoved = false; view = null; }
+  applyParams();
+}
+function numChanged(id) {
+  if (id === 'th1' || id === 'th2') $('preset').value = 'custom';
+  if (id === 'arms') syncMode();
+  if (NUM[id].reset) reset();
+}
+for (const id of Object.keys(NUM)) {
+  const spec = NUM[id], slider = $(id), box = $(id + 't');
+  setNum(id, spec.log ? Number((10 ** +slider.value).toPrecision(2)) : +slider.value, true);
+  slider.addEventListener('input', () => {
+    setNum(id, spec.log ? Number((10 ** +slider.value).toPrecision(2)) : +slider.value, true);
+    numChanged(id);
+  });
+  const commit = () => {
+    const text = box.value.replace(/[,\s°×x]/gi, '');
+    const v = Number(text);
+    if (text === '' || !Number.isFinite(v) || !spec.ok(v)) { box.classList.add('bad'); return; }
+    const same = (spec.int ? Math.round(v) : v) === V[id];
+    setNum(id, v, false);
+    if (!same) numChanged(id);
+  };
+  box.addEventListener('change', commit);
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') commit();
+    else if (e.key === 'Escape') { setNum(id, V[id], false); box.blur(); }
+  });
+  box.addEventListener('blur', () => { if (box.classList.contains('bad')) setNum(id, V[id], false); });
+}
+$('preset').addEventListener('change', () => {
+  const v = $('preset').value;
+  if (v === 'custom') return;
+  const [a, b] = v.split(',').map(Number);
+  setNum('th1', a, false); setNum('th2', b, false);
+  reset();
+});
+$('merge').addEventListener('input', () => { syncMode(); reset(); });
+for (const id of ['trails', 'tips', 'proj', 'zoom', 'cubic']) {
+  $(id).addEventListener('input', () => {
+    applyParams();
+    if (id === 'proj' || id === 'zoom') { view = null; wMax = 1; }
+    if (id === 'proj') projMoved = false;
+  });
+}
+function togglePause() { paused = !paused; $('play').textContent = paused ? 'Play' : 'Pause'; }
+$('play').addEventListener('click', togglePause);
+$('reset').addEventListener('click', reset);
+window.addEventListener('keydown', (e) => {
+  const tag = e.target.tagName;
+  if (tag === 'SELECT' || (tag === 'INPUT' && e.target.type === 'text') || e.metaKey || e.ctrlKey) return;
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+  else if (e.key === 'r' || e.key === 'R') reset();
+});
+
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  for (const cv of [mainCv, phaseCv, growthCv]) {
+    const r = cv.getBoundingClientRect();
+    cv.width = Math.max(1, Math.round(r.width * dpr));
+    cv.height = Math.max(1, Math.round(r.height * dpr));
+  }
+  mctx.fillStyle = '#0b0d12'; mctx.fillRect(0, 0, mainCv.width, mainCv.height);
+}
+new ResizeObserver(resize).observe(document.body);
+
+// ---------------------------------------------------------------- drawing
+const NB = 64; // colour buckets along s
+const colour = (b, a) => `hsla(${hueOf((b + 0.5) / NB).toFixed(0)},85%,62%,${a.toFixed(3)})`;
+
+// Colour bucket of every pendulum: the label s along the palette, or in merge mode the blended colour
+// rounded to 8 levels per channel.
+function colourBuckets() {
+  const n = count(S), bucket = new Int32Array(n);
+  if (!S.graph) {
+    for (let i = 0; i < n; i++) bucket[i] = Math.min(NB - 1, (S.s[i] * NB) | 0);
+    return { bucket, count: NB, css: colour };
+  }
+  const q = (v) => Math.max(0, Math.min(7, (v / 32) | 0));
+  for (let i = 0; i < n; i++) bucket[i] = (q(S.cr[i]) * 8 + q(S.cg[i])) * 8 + q(S.cb[i]);
+  const lvl = (k) => ((k + 0.5) * 32) | 0;
+  return { bucket, count: 512, css: (b, a) => `rgba(${lvl(b >> 6)},${lvl((b >> 3) & 7)},${lvl(b & 7)},${a.toFixed(3)})` };
+}
+
+// Group pendulums into draw batches of at most `size`, one colour per batch. Within a colour, consecutive
+// pendulums go to different batches (batch k takes every K-th one), so neighbours that overlap on screen
+// always come from separate draws and add up evenly. (Contiguous batches made every batch boundary
+// brighter, because overlaps inside one draw don't add.)
+function drawBatches(cb, size) {
+  const n = cb.bucket.length, start = new Int32Array(cb.count + 1);
+  for (let i = 0; i < n; i++) start[cb.bucket[i] + 1]++;
+  for (let b = 0; b < cb.count; b++) start[b + 1] += start[b];
+  const fill = start.slice(0, cb.count), sorted = new Int32Array(n);
+  for (let i = 0; i < n; i++) sorted[fill[cb.bucket[i]]++] = i;
+  const order = new Int32Array(n), bStart = [], bColour = [];
+  let o = 0;
+  for (let b = 0; b < cb.count; b++) {
+    const a = start[b], cnt = start[b + 1] - a;
+    if (!cnt) continue;
+    const K = Math.ceil(cnt / size);
+    for (let k = 0; k < K; k++) {
+      bStart.push(o); bColour.push(b);
+      for (let j = k; j < cnt; j += K) order[o++] = sorted[a + j];
+    }
+  }
+  bStart.push(o);
+  return { order, bStart, bColour, css: cb.css };
+}
+
+function drawMain() {
+  const W = mainCv.width, H = mainCv.height, c = mctx, n = count(S), K = S.K;
+  c.globalCompositeOperation = 'source-over';
+  c.fillStyle = P.trails ? 'rgba(11,13,18,0.14)' : '#0b0d12';
+  c.fillRect(0, 0, W, H);
+  const cx = W / 2, cy = H / 2, sc = Math.min(W, H) / (2 * K + 0.5); // fits the pendulum at full stretch
+
+  c.strokeStyle = 'rgba(255,255,255,0.05)'; c.lineWidth = dpr;
+  c.beginPath(); c.arc(cx, cy, K * sc, 0, TWO_PI); c.stroke();
+
+  // All pendulums, additively blended so dense regions glow. Up to ~3,000 pendulums each one is its own
+  // stroke, so overlaps add up exactly; beyond that strokes hold a few interleaved pendulums each.
+  const BATCH = Math.max(1, Math.ceil(n / 3000));
+  const alpha = n <= 2 ? 0.9 : Math.min(0.85, Math.max(0.025, 2.4 / Math.pow(n, 0.45)));
+  const big = n < 60, mid = n < 600;
+  c.globalCompositeOperation = 'lighter';
+  c.lineWidth = (big ? 2 : mid ? 1.4 : 1) * dpr;
+  c.lineJoin = 'round'; c.lineCap = 'round';
+  // joint positions: JX[j][i], JY[j][i] is the end of arm j of pendulum i
+  const JX = [], JY = [];
+  for (let j = 0; j < K; j++) {
+    const xs = new Float32Array(n), ys = new Float32Array(n), q = S.q[j], px = j ? JX[j - 1] : null, py = j ? JY[j - 1] : null;
+    for (let i = 0; i < n; i++) { xs[i] = (px ? px[i] : cx) + sc * Math.sin(q[i]); ys[i] = (py ? py[i] : cy) + sc * Math.cos(q[i]); }
+    JX.push(xs); JY.push(ys);
+  }
+  const TX = JX[K - 1], TY = JY[K - 1];
+  const B = drawBatches(colourBuckets(), BATCH);
+  const batched = (a, drawOne, finish) => {
+    for (let t = 0; t < B.bColour.length; t++) {
+      c.strokeStyle = c.fillStyle = B.css(B.bColour[t], a);
+      c.beginPath();
+      for (let k = B.bStart[t]; k < B.bStart[t + 1]; k++) drawOne(B.order[k]);
+      finish();
+    }
+  };
+  if (!P.tips) batched(alpha, (i) => { c.moveTo(cx, cy); for (let j = 0; j < K; j++) c.lineTo(JX[j][i], JY[j][i]); }, () => c.stroke());
+  // With the arms hidden the tips are the whole picture. They're spread along curves and rarely pile up the
+  // way the arms do near the pivot, so they need to be much more opaque (and a bit bigger) to show.
+  const br = (big ? 5 : mid ? (P.tips ? 3 : 2.5) : (P.tips ? 2.2 : 1.6)) * dpr;
+  const tipAlpha = Math.min(0.95, Math.max(0.35, 3 / Math.pow(n, 0.25)));
+  batched(P.tips ? tipAlpha : alpha, big
+    ? (i) => { c.moveTo(TX[i] + br, TY[i]); c.arc(TX[i], TY[i], br, 0, TWO_PI); }
+    : (i) => { c.rect(TX[i] - br / 2, TY[i] - br / 2, br, br); }, () => c.fill());
+
+  c.globalCompositeOperation = 'source-over';
+  c.fillStyle = '#9aa1b5';
+  c.beginPath(); c.arc(cx, cy, 3 * dpr, 0, TWO_PI); c.fill();
+}
+
+// The phase-space views. xa/ya: whether that axis is an angle (wraps at ±π) rather than an angular velocity.
+const subDigits = (k) => String(k).replace(/[0-9]/g, (c) => '₀₁₂₃₄₅₆₇₈₉'[c]);
+function projection() {
+  const K = S.K, L = K - 1, sl = subDigits(K);
+  if (P.proj === 'th1th2' && K > 1) return { x: (i) => wrap(S.q[0][i]), y: (i) => wrap(S.q[1][i]), xl: 'θ₁', yl: 'θ₂', xa: true, ya: true };
+  if (P.proj === 'low') return { x: (i) => wrap(S.q[L][i]), y: (i) => S.p[L][i], xl: 'θ' + sl, yl: 'ω' + sl, xa: true, ya: false };
+  return { x: (i) => wrap(S.q[0][i]), y: (i) => S.p[0][i], xl: 'θ₁', yl: 'ω₁', xa: true, ya: false };
+}
+
+function drawPhase() {
+  const W = phaseCv.width, H = phaseCv.height, c = pctx, n = count(S), pr = projection();
+  c.fillStyle = '#0b0d12'; c.fillRect(0, 0, W, H);
+  if (!pr.ya) for (let i = 0; i < n; i++) wMax = Math.max(wMax, Math.abs(pr.y(i)) * 1.1);
+  const fx = pr.xa ? Math.PI : wMax, fy = pr.ya ? Math.PI : wMax;
+  const xs = new Float64Array(n), ys = new Float64Array(n);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const x = (xs[i] = pr.x(i)), y = (ys[i] = pr.y(i));
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+
+  // target view: the chain's bounding box (aspect kept within 3:1 of the full box), or the full box
+  let tcx = 0, tcy = 0, thx = fx, thy = fy;
+  if (P.zoom) {
+    tcx = (x0 + x1) / 2; tcy = (y0 + y1) / 2;
+    thx = Math.max((x1 - x0) * 0.6, 1e-9 * fx); thy = Math.max((y1 - y0) * 0.6, 1e-9 * fy);
+    const m = Math.max(thx / fx, thy / fy);
+    thx = Math.max(thx, (m * fx) / 3); thy = Math.max(thy, (m * fy) / 3);
+    if (thx >= fx) { thx = fx; tcx = 0; }
+    if (thy >= fy) { thy = fy; tcy = 0; }
+  }
+  // follow the chain's centre exactly (it moves much faster than its own size), zoom out instantly so
+  // nothing leaves the view, and only ease the zoom-in so it doesn't flicker
+  if (!view) view = { cx: tcx, cy: tcy, hx: thx, hy: thy };
+  else {
+    const ease = (cur, tgt) => (tgt >= cur ? tgt : Math.exp(Math.log(cur) + (Math.log(tgt) - Math.log(cur)) * 0.08));
+    view.hx = ease(view.hx, thx); view.hy = ease(view.hy, thy);
+    view.cx = tcx; view.cy = tcy;
+  }
+  view.cx = Math.max(-fx + view.hx, Math.min(fx - view.hx, view.cx));
+  view.cy = Math.max(-fy + view.hy, Math.min(fy - view.hy, view.cy));
+
+  const pad = 8 * dpr;
+  const px = (x) => pad + ((x - view.cx + view.hx) / (2 * view.hx)) * (W - 2 * pad);
+  const py = (y) => H - pad - ((y - view.cy + view.hy) / (2 * view.hy)) * (H - 2 * pad);
+
+  // zero lines
+  c.strokeStyle = 'rgba(255,255,255,0.08)'; c.lineWidth = dpr;
+  c.beginPath(); c.moveTo(px(0), 0); c.lineTo(px(0), H); c.moveTo(0, py(0)); c.lineTo(W, py(0)); c.stroke();
+
+  if (S.graph) drawLinks(c, n, xs, ys, pr, px, py);
+  else drawChainCurve(c, n, xs, ys, pr, px, py);
+
+  // axis readout
+  c.font = `${11 * dpr}px system-ui, sans-serif`; c.textAlign = 'left'; c.textBaseline = 'top';
+  const rng = (ctr, h, full) => (h >= full * 0.999 ? `full range (±${full === Math.PI ? 'π' : full.toFixed(1)})` : `${ctr.toFixed(4)} ± ${fmtSig(h, 2)}`);
+  const lines = [`${pr.xl} → ${rng(view.cx, view.hx, fx)}`, `${pr.yl} ↑ ${rng(view.cy, view.hy, fy)}`];
+  const tw = Math.max(...lines.map((s) => c.measureText(s).width));
+  c.fillStyle = 'rgba(11,13,18,0.8)'; c.fillRect(pad - 4 * dpr, pad - 3 * dpr, tw + 8 * dpr, 31 * dpr);
+  c.fillStyle = '#8a91a5';
+  lines.forEach((s, k) => c.fillText(s, pad, pad + k * 14 * dpr));
+}
+
+// Merge mode: every link as a line, in the colour of one end, skipping ones that wrap around ±π; dots too
+// while there are few pendulums. Until folds merge the links are exactly the chain.
+function drawLinks(c, n, xs, ys, pr, px, py) {
+  const pc = colourBuckets(), ne = S.eu.length, lb = new Int32Array(ne);
+  for (let k = 0; k < ne; k++) lb[k] = pc.bucket[S.eu[k]];
+  const B = drawBatches({ bucket: lb, count: pc.count, css: pc.css }, 2000);
+  c.lineWidth = 1.2 * dpr; c.lineCap = 'round';
+  for (let t = 0; t < B.bColour.length; t++) {
+    c.strokeStyle = B.css(B.bColour[t], 0.85);
+    c.beginPath();
+    for (let o = B.bStart[t]; o < B.bStart[t + 1]; o++) {
+      const k = B.order[o], u = S.eu[k], v = S.ev[k];
+      if ((pr.xa && Math.abs(xs[u] - xs[v]) > Math.PI) || (pr.ya && Math.abs(ys[u] - ys[v]) > Math.PI)) continue;
+      c.moveTo(px(xs[u]), py(ys[u])); c.lineTo(px(xs[v]), py(ys[v]));
+    }
+    c.stroke();
+  }
+  if (n < 400) {
+    for (let i = 0; i < n; i++) {
+      c.fillStyle = pc.css(pc.bucket[i], 0.95);
+      c.fillRect(px(xs[i]) - 1.5 * dpr, py(ys[i]) - 1.5 * dpr, 3 * dpr, 3 * dpr);
+    }
+  }
+}
+
+// The chain in order, one stroke per colour, broken where it wraps around ±π; dots too while there are few.
+function drawChainCurve(c, n, xs, ys, pr, px, py) {
+  c.lineWidth = 1.3 * dpr; c.lineJoin = 'round';
+  let b = -1;
+  for (let i = 0; i < n; i++) {
+    const nb = Math.min(NB - 1, (S.s[i] * NB) | 0);
+    const jump = i === 0 || (pr.xa && Math.abs(xs[i] - xs[i - 1]) > Math.PI) || (pr.ya && Math.abs(ys[i] - ys[i - 1]) > Math.PI);
+    if (nb !== b) {
+      if (b >= 0) c.stroke();
+      b = nb; c.strokeStyle = colour(nb, 0.9); c.beginPath();
+      if (i > 0 && !jump) c.moveTo(px(xs[i - 1]), py(ys[i - 1]));
+    }
+    if (jump) c.moveTo(px(xs[i]), py(ys[i])); else c.lineTo(px(xs[i]), py(ys[i]));
+  }
+  c.stroke();
+  if (n < 400) {
+    for (let i = 0; i < n; i++) {
+      c.fillStyle = colour(Math.min(NB - 1, (S.s[i] * NB) | 0), 0.95);
+      c.fillRect(px(xs[i]) - 1.5 * dpr, py(ys[i]) - 1.5 * dpr, 3 * dpr, 3 * dpr);
+    }
+  }
+}
+
+function drawGrowth() {
+  const W = growthCv.width, H = growthCv.height, c = gctx, d = dpr;
+  c.fillStyle = '#0b0d12'; c.fillRect(0, 0, W, H);
+  const L = 36 * d, R = (S.graph ? 34 : 10) * d, T = 10 * d, B = 20 * d;
+  const tMax = Math.max(4, S.t * 1.05);
+  let yMin = 0, yMax = Math.log10(P.maxN);
+  for (const h of hist) {
+    const r = Math.log10(h.len / h.thr);
+    if (r < yMin) yMin = r;
+    if (r > yMax) yMax = r;
+  }
+  yMin = Math.floor(yMin); yMax = Math.ceil(yMax + 0.05);
+  const X = (t) => L + (t / tMax) * (W - L - R);
+  const Y = (v) => H - B - ((v - yMin) / (yMax - yMin)) * (H - T - B);
+
+  c.font = `${10.5 * d}px system-ui, sans-serif`; c.lineWidth = d;
+  c.textAlign = 'right'; c.textBaseline = 'middle';
+  const every = yMax - yMin > 7 ? 2 : 1;
+  for (let k = yMin; k <= yMax; k++) {
+    c.strokeStyle = 'rgba(255,255,255,0.06)';
+    c.beginPath(); c.moveTo(L, Y(k)); c.lineTo(W - R, Y(k)); c.stroke();
+    if ((k - yMin) % every === 0) {
+      c.fillStyle = '#6b7286';
+      c.fillText(k >= 0 && k <= 6 ? ['1', '10', '100', '1k', '10k', '100k', '1M'][k] : '10' + sup(k), L - 5 * d, Y(k));
+    }
+  }
+  const tStep = [0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300].find((s) => tMax / s <= 7) || 600;
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  for (let t = 0; t <= tMax; t += tStep) c.fillText(t + 's', X(t), H - B + 4 * d);
+
+  // cap line
+  c.strokeStyle = 'rgba(255,180,84,0.45)'; c.setLineDash([4 * d, 4 * d]);
+  c.beginPath(); c.moveTo(L, Y(Math.log10(P.maxN))); c.lineTo(W - R, Y(Math.log10(P.maxN))); c.stroke();
+  c.setLineDash([]);
+
+  const series = (f, col, w) => {
+    c.strokeStyle = col; c.lineWidth = w * d; c.beginPath();
+    const step = Math.max(1, Math.floor(hist.length / (W / d)));
+    for (let i = 0; i < hist.length; i += step) {
+      const x = X(hist[i].t), y = Y(f(hist[i]));
+      i === 0 ? c.moveTo(x, y) : c.lineTo(x, y);
+    }
+    const h = hist[hist.length - 1];
+    c.lineTo(X(h.t), Y(f(h)));
+    c.stroke();
+  };
+  series((h) => Math.log10(h.len / h.thr), '#ffb454', 1.4);
+  series((h) => Math.log10(h.n), '#e8ecf5', 1.6);
+  if (S.graph) {
+    // colours mixed, 0–100% on the right-hand axis
+    const Ym = (v) => H - B - v * (H - T - B), mixed = hist.filter((h) => h.mix !== null);
+    c.strokeStyle = '#7ee0b5'; c.lineWidth = 1.6 * d; c.beginPath();
+    mixed.forEach((h, i) => (i === 0 ? c.moveTo(X(h.t), Ym(h.mix)) : c.lineTo(X(h.t), Ym(h.mix))));
+    c.stroke();
+    c.fillStyle = '#7ee0b5'; c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = `${10.5 * d}px system-ui, sans-serif`;
+    for (const v of [0, 0.5, 1]) c.fillText(`${v * 100}%`, W - R + 4 * d, Ym(v));
+  }
+
+  c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = `${11 * d}px system-ui, sans-serif`;
+  const lx = L + 8 * d;
+  const legendW = 17 * d + Math.max(...['pendulums N', 'curve length ÷ threshold', 'colours mixed (right axis)'].map((t) => c.measureText(t).width));
+  c.fillStyle = 'rgba(11,13,18,0.8)'; c.fillRect(lx - 4 * d, T, legendW + 8 * d, (S.graph ? 46 : 31) * d);
+  c.fillStyle = '#e8ecf5'; c.fillRect(lx, T + 7 * d, 12 * d, 2 * d); c.fillText('pendulums N', lx + 17 * d, T + 8 * d);
+  c.fillStyle = '#ffb454'; c.fillRect(lx, T + 22 * d, 12 * d, 2 * d); c.fillText(S.graph ? 'link length ÷ threshold' : 'curve length ÷ threshold', lx + 17 * d, T + 23 * d);
+  if (S.graph) { c.fillStyle = '#7ee0b5'; c.fillRect(lx, T + 37 * d, 12 * d, 2 * d); c.fillText('colours mixed (right axis)', lx + 17 * d, T + 38 * d); }
+}
+
+function drawStats() {
+  const n = count(S);
+  const lam = stretchRate(hist, 2);
+  const last = hist[hist.length - 1];
+  let rows;
+  if (S.graph) {
+    let err = 0;
+    for (let i = 0; i < n; i++) err += Math.abs(energyOf(S, i) - S.en[i]);
+    rows = [
+      ['time', S.t.toFixed(2) + ' s'],
+      ['pendulums', n.toLocaleString()],
+      ['links', S.eu.length.toLocaleString()],
+      ['merged away so far', S.merges.toLocaleString()],
+      ['colours mixed', (100 * last.mix).toFixed(0) + '%'],
+      ['link length', fmtSig(last.len, 3)],
+      ['doubling time', isFinite(lam) && lam > 0.02 ? (Math.LN2 / lam).toFixed(2) + ' s' : '–'],
+      ['average energy error', (err / n).toExponential(1) + ' J'],
+    ];
+  } else {
+    const E = energyOf(S, 0);
+    rows = [
+      ['time', S.t.toFixed(2) + ' s'],
+      ['pendulums', n.toLocaleString()],
+      ['deepest split', 'generation ' + S.maxGen],
+      ['curved-fit fallbacks', P.cubic || S.fallbacks ? S.fallbacks.toLocaleString() : '–'],
+      ['curve length', fmtSig(last.len, 3)],
+      ['stretch rate (last 2 s)', isFinite(lam) ? lam.toFixed(2) + ' /s' : '–'],
+      ['doubling time', isFinite(lam) && lam > 0.02 ? (Math.LN2 / lam).toFixed(2) + ' s' : '–'],
+      ['energy drift (first pendulum)', (E - E0).toExponential(1) + ' J'],
+    ];
+  }
+  $('stats').innerHTML = rows.map(([k, v]) => `<span class="k">${k}</span><span>${v}</span>`).join('');
+
+  const kind = ['', 'single', 'double', 'triple', 'quadruple'][S.K] || `${S.K}-arm`;
+  $('hudN').textContent = `${n.toLocaleString()} ${kind} pendulum${n === 1 ? '' : 's'}`;
+  $('hudT').textContent = `t = ${S.t.toFixed(2)} s${paused ? ' · paused' : ''}`;
+  const st = $('hudStatus');
+  const atCap = S.graph ? S.t - (S.capT ?? -Infinity) < 0.5 : n >= P.maxN;
+  st.classList.toggle('cap', atCap);
+  if (atCap && S.graph) st.textContent = `At the cap of ${P.maxN.toLocaleString()}: merging carries on, and new splits wait until merges free up room. Colours ${(100 * last.mix).toFixed(0)}% mixed.`;
+  else if (atCap) st.textContent = `Reached the cap of ${P.maxN.toLocaleString()}, so no more splitting. Raise "Max pendulums" to keep going.`;
+  else if (n === 2) st.textContent = `Waiting for the first split: the two pendulums are ${(100 * Math.sqrt(dist2(S, 0, 1, P.vw)) / P.thr).toFixed(1)}% of the threshold apart.`;
+  else if (S.graph && S.merges > 0) st.textContent = `Splitting and merging. Colours ${(100 * last.mix).toFixed(0)}% mixed.`;
+  else st.textContent = isFinite(lam) && lam > 0.02 ? `Splitting. The count doubles about every ${(Math.LN2 / lam).toFixed(2)} s.` : 'Splitting.';
+}
+
+// ---------------------------------------------------------------- loop
+let lastNow = performance.now(), statTick = 0;
+function frame(now) {
+  const real = Math.min(0.1, (now - lastNow) / 1000);
+  lastNow = now;
+  if (!paused) {
+    accT += real * P.speed;
+    const t0 = performance.now();
+    while (accT >= DT) {
+      stepAll(S, DT); S.t += DT; accT -= DT;
+      splitStep();
+      if (S.t - lastRec >= 1 / 30) record();
+      if (performance.now() - t0 > 28) { accT = 0; break; } // can't keep up: run slower instead of freezing
+    }
+  }
+  drawMain(); drawPhase(); drawGrowth();
+  if ((statTick++ & 3) === 0) drawStats();
+  requestAnimationFrame(frame);
+}
+
+resize();
+syncMode();
+reset();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
